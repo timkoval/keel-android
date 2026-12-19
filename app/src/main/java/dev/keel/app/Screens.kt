@@ -98,11 +98,16 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 @Composable
 fun KeelApp(vm: KeelViewModel, st: UiState) {
-    BackHandler(enabled = st.screen != Screen.Pairing) {
-        when (st.screen) {
-            Screen.Scan -> vm.cancelScan()
-            Screen.Card -> vm.backToBoard()
-            Screen.Calendar, Screen.Settings -> vm.openBoard()
+    val canBack = st.modal != null || st.inboxOpen || st.sheet != null ||
+        st.screen == Screen.Scan || st.screen == Screen.Card ||
+        st.screen == Screen.Calendar || st.screen == Screen.Settings
+    BackHandler(enabled = canBack) {
+        when {
+            st.modal != null -> vm.dismissModal()
+            st.inboxOpen -> vm.closeInbox()
+            st.sheet != null -> vm.closeSheet()
+            st.screen == Screen.Scan -> vm.cancelScan()
+            st.screen == Screen.Card -> vm.backToBoard()
             else -> vm.openBoard()
         }
     }
@@ -322,7 +327,7 @@ private fun BoardRowItem(row: VisibleRow, vm: KeelViewModel, st: UiState) {
             .clickable {
                 val parentId = row.itemId ?: row.id
                 val p = row.permit
-                if (row.isPermit && p != null && p.permitKind == "ask") vm.openAskFor(parentId)
+                if (row.isPermit && p != null && p.permitKind == "ask") vm.openAskFor(parentId, p.kind, p.id)
                 else vm.openCard(parentId)
             }
             .padding(horizontal = 10.dp, vertical = 6.dp),
@@ -372,9 +377,9 @@ private fun PermitActions(permit: PermitMark, itemId: String, vm: KeelViewModel)
                         )
                     })
                 }
-                ChromeTap("more", Cyan, onClick = { vm.openAskFor(itemId) })
+                ChromeTap("more", Cyan, onClick = { vm.openAskFor(itemId, permit.kind, permit.id) })
             } else {
-                ChromeTap("open question", Cyan, onClick = { vm.openAskFor(itemId) })
+                ChromeTap("open question", Cyan, onClick = { vm.openAskFor(itemId, permit.kind, permit.id) })
             }
         } else {
             if (permit.permitKind == "question" && permit.options.isNotEmpty()) {
@@ -711,9 +716,6 @@ private fun InboxSheet(vm: KeelViewModel, st: UiState) {
 private fun AskSheet(vm: KeelViewModel, st: UiState) {
     val card = st.askCard ?: return
     val ask = card.ask ?: return
-    val permit = st.board.permits.firstOrNull { it.itemId == card.id || (it.kind == TargetKind.Item && it.id == card.id) }
-    val kind = permit?.kind ?: TargetKind.Item
-    val targetId = permit?.id ?: card.id
     Sheet("question", vm::closeSheet) {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             for ((idx, part) in ask.parts.withIndex()) {
@@ -748,7 +750,7 @@ private fun AskSheet(vm: KeelViewModel, st: UiState) {
                 modifier = Modifier.fillMaxWidth(),
                 textStyle = androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.sp),
             )
-            Button(onClick = { vm.submitAsk(kind, targetId) }) { Text("submit answer", fontFamily = FontFamily.Monospace) }
+            Button(onClick = { vm.submitAsk() }) { Text("submit answer", fontFamily = FontFamily.Monospace) }
         }
     }
 }

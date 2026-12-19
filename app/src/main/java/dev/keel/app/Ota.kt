@@ -69,22 +69,27 @@ object OtaClient {
                 val total = resp.body?.contentLength() ?: -1L
                 dest.parentFile?.mkdirs()
                 val tmp = File(dest.path + ".part")
-                tmp.outputStream().use { out ->
-                    val src = resp.body?.byteStream() ?: error("empty APK body")
-                    val buf = ByteArray(64 * 1024)
-                    var written = 0L
-                    while (true) {
-                        val n = src.read(buf)
-                        if (n <= 0) break
-                        out.write(buf, 0, n)
-                        written += n
-                        onProgress(written, total)
+                try {
+                    tmp.outputStream().use { out ->
+                        val src = resp.body?.byteStream() ?: error("empty APK body")
+                        val buf = ByteArray(64 * 1024)
+                        var written = 0L
+                        while (true) {
+                            val n = src.read(buf)
+                            if (n <= 0) break
+                            out.write(buf, 0, n)
+                            written += n
+                            onProgress(written, total)
+                        }
                     }
-                }
-                if (!tmp.renameTo(dest)) {
-                    dest.delete()
-                    tmp.copyTo(dest, overwrite = true)
+                    if (!tmp.renameTo(dest)) {
+                        dest.delete()
+                        tmp.copyTo(dest, overwrite = true)
+                        tmp.delete()
+                    }
+                } catch (err: Exception) {
                     tmp.delete()
+                    throw err
                 }
             }
         }

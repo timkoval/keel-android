@@ -20,6 +20,7 @@ import dev.keel.wire.Request
 import dev.keel.wire.Response
 import dev.keel.wire.ReviewSnap
 import dev.keel.wire.WireCallError
+import dev.keel.wire.TargetKind
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -94,6 +95,8 @@ data class UiState(
     val inboxOpen: Boolean = false,
     val inboxDraft: String = "",
     val askCard: CardSnap? = null,
+    val askKind: dev.keel.wire.TargetKind = dev.keel.wire.TargetKind.Item,
+    val askTargetId: String = "",
     val modal: ConfirmAction? = null,
     val sheet: String? = null,
     val installedCode: Long = 0,
@@ -133,6 +136,9 @@ class KeelViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private fun isDebuggable(): Boolean =
+        (getApplication<Application>().applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+
     private fun pairingConfig(): PairingConfig? {
         val s = _state.value
         if (s.wireUrl.isBlank() || s.token.isBlank()) return null
@@ -142,7 +148,7 @@ class KeelViewModel(app: Application) : AndroidViewModel(app) {
     private fun makeClient(): KeelWireClient? {
         val cfg = pairingConfig() ?: return null
         client?.let { return it }
-        val created = KeelWireClient(cfg)
+        val created = KeelWireClient(cfg, allowPlaintext = isDebuggable())
         client = created
         return created
     }
@@ -181,13 +187,19 @@ class KeelViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun pairManual() {
-        val raw = _state.value.pairingInput.trim()
-        val parsed = if (raw.startsWith("{")) PairingParser.parse(raw) else _state.value.let {
-            val wire = PairingParser.normalizeWire(it.pairWire.ifBlank { it.wireUrl })
-            val token = it.pairToken.ifBlank { it.token }.trim()
-            if (wire == null || token.isBlank()) null else PairingConfig(
-                it.pairHost.ifBlank { it.hostName.ifBlank { "keel" } }, wire, it.pairOta.ifBlank { it.otaUrl }.trim(), token,
+        val st = _state.value
+        val raw = st.pairingInput.trim()
+        val manualWire = st.pairWire.trim()
+        val manualToken = st.pairToken.trim()
+        val parsed = if (manualWire.isNotEmpty() || manualToken.isNotEmpty()) {
+            val wire = PairingParser.normalizeWire(manualWire)
+            if (wire == null || manualToken.isBlank()) null else PairingConfig(
+                st.pairHost.ifBlank { "keel" }, wire, st.pairOta.trim(), manualToken,
             )
+        } else if (raw.startsWith("{")) {
+            PairingParser.parse(raw)
+        } else {
+            null
         }
         if (parsed == null) {
             _state.update { it.copy(pairingError = "paste keel pair JSON, scan the QR, or fill wire URL and token") }
@@ -230,6 +242,7 @@ class KeelViewModel(app: Application) : AndroidViewModel(app) {
                 refreshBoard()
                 checkUpdate(silent = true)
             } catch (err: Exception) {
+                _state.update { it.copy(pairingError = err.message ?: "pairing failed") }
                 handleFailure(err)
             }
         }
@@ -427,7 +440,10 @@ class KeelViewModel(app: Application) : AndroidViewModel(app) {
 
     fun toggleJob(jobId: String) {
         _state.update { it.copy(expandedJobId = if (it.expandedJobId == jobId) null else jobId) }
-        if (_state.value.expandedJobId == jobId) loadReview(jobId)
+        if (_state.value.expandedJobId == jobId) {
+            val job = _state.value.card?.jobs?.firstOrNull { it.id == jobId }
+            if (job?.hasReview == true) loadReview(jobId)
+        }
     }
 
     fun loadReview(jobId: String) {
@@ -500,7 +516,11 @@ class KeelViewModel(app: Application) : AndroidViewModel(app) {
         runAction(Request.Inbox(text), "inbox")
     }
 
-    fun openAskFor(cardId: String) {
+    fun openAskFor(
+        cardId: String,
+        permitKind: dev.keel.wire.TargetKind? = null,
+        permitId: String? = null,
+    ) {
         viewModelScope.launch {
             val live = makeClient() ?: return@launch
             try {
@@ -511,9 +531,14 @@ class KeelViewModel(app: Application) : AndroidViewModel(app) {
                     _state.update { it.copy(banner = "no question on card", bannerIsError = true) }
                     return@launch
                 }
+                val foundPermit = _state.value.board.permits.firstOrNull {
+                    it.itemId == card.id || (it.kind == TargetKind.Item && it.id == card.id)
+                }
                 _state.update {
                     it.copy(
                         askCard = card,
+                        askKind = permitKind ?: foundPermit?.kind ?: TargetKind.Item,
+                        askTargetId = permitId ?: foundPermit?.id ?: card.id,
                         sheet = "ask",
                         askDraft = AskDraft(
                             partPicks = ask.parts.map { mutableListOf<String>() },
@@ -528,7 +553,9 @@ class KeelViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun closeSheet() = _state.update { it.copy(sheet = null, askCard = null, linkEntryId = null, formEntry = null) }
+    fun closeSheet() = _state.update {
+        it.copy(sheet = null, askCard = null, linkEntryId = null, formEntry = null)
+    }
 
     fun answerShortcut(kind: dev.keel.wire.TargetKind, targetId: String, itemId: String, option: String) {
         runAction(
@@ -559,10 +586,12 @@ class KeelViewModel(app: Application) : AndroidViewModel(app) {
         st.copy(askDraft = st.askDraft.copy(notes = value))
     }
 
-    fun submitAsk(kind: dev.keel.wire.TargetKind, targetId: String) {
+    fun submitAsk() {
         val card = _state.value.askCard ?: return
         val ask = card.ask ?: return
         val draft = _state.value.askDraft
+        val kind = _state.value.askKind
+        val targetId = _state.value.askTargetId.ifBlank { card.id }
         val picks = mutableListOf<List<String>>()
         val others = mutableListOf<String>()
         for ((idx, part) in ask.parts.withIndex()) {
@@ -700,12 +729,22 @@ class KeelViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun setCalendarMonth(month: YearMonth) {
-        _state.update { it.copy(calendarMonth = month) }
+        _state.update {
+            val current = it.selectedDate
+            val sameMonth = YearMonth.from(current) == month
+            val nextDate = if (sameMonth) current else month.atDay(current.dayOfMonth.coerceAtMost(month.lengthOfMonth()))
+            it.copy(calendarMonth = month, selectedDate = nextDate)
+        }
         refreshCalendar()
     }
 
     fun selectCalendarDate(date: LocalDate) = _state.update {
-        it.copy(selectedDate = date, calendarMonth = YearMonth.from(date))
+        val changedMonth = YearMonth.from(it.selectedDate) != YearMonth.from(date)
+        it.copy(
+            selectedDate = date,
+            calendarMonth = YearMonth.from(date),
+            calendarEntries = if (changedMonth) it.calendarEntries else it.calendarEntries,
+        )
     }
 
     fun refreshCalendar() {

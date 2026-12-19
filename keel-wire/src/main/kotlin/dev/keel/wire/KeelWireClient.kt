@@ -31,6 +31,7 @@ class KeelWireClient(
     private val config: PairingConfig,
     private val clientLabel: String = "keel-android/0.1.0",
     private val connectTimeoutMs: Int = 10_000,
+    private val allowPlaintext: Boolean = true,
 ) {
     private val mutex = Mutex()
     private var socket: Socket? = null
@@ -55,6 +56,7 @@ class KeelWireClient(
         val tls = url.startsWith("tls://")
         val plain = url.startsWith("tcp://")
         if (!tls && !plain) throw WireCallError.Network("wire URL must start with tls:// or tcp://: $url")
+        if (plain && !allowPlaintext) throw WireCallError.Network("plain tcp:// wire is disabled in this build")
         val rest = url.substringAfter("://").trimEnd('/')
         val host = rest.substringBeforeLast(':')
         val port = rest.substringAfterLast(':').toIntOrNull()
@@ -65,16 +67,21 @@ class KeelWireClient(
         } else {
             Socket()
         }
-        raw.soTimeout = connectTimeoutMs
-        raw.connect(InetSocketAddress(host, port), connectTimeoutMs)
-        if (raw is SSLSocket) {
-            val params = raw.sslParameters
-            params.endpointIdentificationAlgorithm = "HTTPS"
-            if (!host.contains(':') && !host.matches(Regex("^[0-9.]+$"))) {
-                params.serverNames = listOf(SNIHostName(host))
+        try {
+            raw.soTimeout = connectTimeoutMs
+            raw.connect(InetSocketAddress(host, port), connectTimeoutMs)
+            if (raw is SSLSocket) {
+                val params = raw.sslParameters
+                params.endpointIdentificationAlgorithm = "HTTPS"
+                if (!host.contains(':') && !host.matches(Regex("^[0-9.]+$"))) {
+                    params.serverNames = listOf(SNIHostName(host))
+                }
+                raw.sslParameters = params
+                raw.startHandshake()
             }
-            raw.sslParameters = params
-            raw.startHandshake()
+        } catch (err: Exception) {
+            runCatching { raw.close() }
+            throw err
         }
         val inp = BufferedInputStream(raw.getInputStream())
         val out = BufferedOutputStream(raw.getOutputStream())
@@ -84,16 +91,33 @@ class KeelWireClient(
         val (header, payload) = try {
             readFrame(inp, AUTH_FRAME_MAX.toLong())
         } catch (err: WireException) {
+            closeLocked()
             throw WireCallError.Network(err.message ?: "auth frame failed", err)
+        } catch (err: Exception) {
+            closeLocked()
+            throw err
+        }
+        if (header.corr != authCorr) {
+            closeLocked()
+            throw WireCallError.Network("auth correlation mismatch")
         }
         when (header.tag) {
             TAG_AUTH_OK -> {
-                val ok = decodeAuthOk(payload)
-                if (ok.wireVersion != VERSION) throw WireCallError.VersionMismatch(ok.wireVersion)
+                val ok = runCatching { decodeAuthOk(payload) }.getOrElse { err ->
+                    closeLocked()
+                    throw WireCallError.Network("auth reply did not decode", err)
+                }
+                if (ok.wireVersion != VERSION) {
+                    closeLocked()
+                    throw WireCallError.VersionMismatch(ok.wireVersion)
+                }
                 authInfo = ok
             }
             TAG_ERROR -> {
-                val err = decodeError(payload)
+                val err = runCatching { decodeError(payload) }.getOrElse { decodeErr ->
+                    closeLocked()
+                    throw WireCallError.Network("auth error did not decode", decodeErr)
+                }
                 closeLocked()
                 throw protoError(err)
             }
