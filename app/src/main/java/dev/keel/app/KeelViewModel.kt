@@ -489,6 +489,7 @@ class KeelViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 after()
                 refreshBoard(silent = true)
+                if (_state.value.screen == Screen.Calendar) refreshCalendar()
                 val id = _state.value.card?.id
                 if (id != null && _state.value.screen == Screen.Card) loadCard(id, silent = true)
             } catch (err: Exception) {
