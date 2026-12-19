@@ -1,0 +1,17 @@
+.gradle/
+build/
+**/build/
+local.properties
+*.iml
+.idea/
+.DS_Store
+*.apk
+*.ap_
+*.aab
+keystore.properties
+*.jks
+*.keystore
+.kotlin/
+.devenv/
+.devenv.flake.nix
+.direnv/
