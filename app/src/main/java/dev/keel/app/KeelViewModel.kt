@@ -48,7 +48,8 @@ data class ConfirmAction(
     val body: String,
     val confirmLabel: String,
     val requireText: String? = null,
-    val request: Request,
+    val request: Request? = null,
+    val requests: List<Request> = emptyList(),
 )
 
 data class UiState(
@@ -468,12 +469,17 @@ class KeelViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun runAction(request: Request, label: String, after: () -> Unit = {}) {
+        runActions(listOf(request), label, after)
+    }
+
+    fun runActions(requests: List<Request>, label: String, after: () -> Unit = {}) {
         viewModelScope.launch {
             val live = makeClient() ?: return@launch
             _state.update { it.copy(busy = label) }
             try {
-                val response = live.call(request)
-                val done = response as? Response.Done
+                var last: Response? = null
+                for (request in requests) last = live.call(request)
+                val done = last as? Response.Done
                 _state.update {
                     it.copy(
                         busy = null,
@@ -503,7 +509,8 @@ class KeelViewModel(app: Application) : AndroidViewModel(app) {
     fun confirmModal() {
         val action = _state.value.modal ?: return
         _state.update { it.copy(modal = null) }
-        runAction(action.request, action.title)
+        val requests = action.requests.ifEmpty { listOfNotNull(action.request) }
+        if (requests.isNotEmpty()) runActions(requests, action.title)
     }
 
     fun openInbox() = _state.update { it.copy(inboxOpen = true, inboxDraft = "") }
@@ -707,19 +714,14 @@ class KeelViewModel(app: Application) : AndroidViewModel(app) {
         val card = _state.value.card ?: return
         val jobs = card.jobs.filter { it.canAccept }
         if (jobs.size <= 1) return
-        viewModelScope.launch {
-            val live = makeClient() ?: return@launch
-            _state.update { it.copy(busy = "accept-all") }
-            try {
-                for (job in jobs) live.call(Request.Accept(card.id, job.id))
-                _state.update { it.copy(busy = null, banner = "accepted ${jobs.size} jobs", bannerIsError = false) }
-                loadCard(card.id, silent = true)
-                refreshBoard(silent = true)
-            } catch (err: Exception) {
-                _state.update { it.copy(busy = null, banner = err.message ?: "accept failed", bannerIsError = true) }
-                handleFailure(err)
-            }
-        }
+        requestConfirm(
+            ConfirmAction(
+                "Accept ready jobs",
+                "Accept ${jobs.size} ready jobs on ${card.title}?",
+                "Accept all",
+                requests = jobs.map { Request.Accept(card.id, it.id) },
+            ),
+        )
     }
 
     // ---- Calendar ----
@@ -738,13 +740,10 @@ class KeelViewModel(app: Application) : AndroidViewModel(app) {
         refreshCalendar()
     }
 
-    fun selectCalendarDate(date: LocalDate) = _state.update {
-        val changedMonth = YearMonth.from(it.selectedDate) != YearMonth.from(date)
-        it.copy(
-            selectedDate = date,
-            calendarMonth = YearMonth.from(date),
-            calendarEntries = if (changedMonth) it.calendarEntries else it.calendarEntries,
-        )
+    fun selectCalendarDate(date: LocalDate) {
+        val changedMonth = YearMonth.from(_state.value.selectedDate) != YearMonth.from(date)
+        _state.update { it.copy(selectedDate = date, calendarMonth = YearMonth.from(date)) }
+        if (changedMonth) refreshCalendar()
     }
 
     fun refreshCalendar() {
