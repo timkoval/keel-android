@@ -92,12 +92,15 @@ class KeelWireClient(
             readFrame(inp, AUTH_FRAME_MAX.toLong())
         } catch (err: WireException) {
             closeLocked()
+            if (err.kind == WireException.Kind.UnknownVersion) {
+                throw WireCallError.VersionMismatch(err.hostVersion ?: 0)
+            }
             throw WireCallError.Network(err.message ?: "auth frame failed", err)
         } catch (err: Exception) {
             closeLocked()
             throw err
         }
-        if (header.corr != authCorr) {
+        if (header.tag != TAG_ERROR && header.corr != authCorr) {
             closeLocked()
             throw WireCallError.Network("auth correlation mismatch")
         }
@@ -173,6 +176,9 @@ class KeelWireClient(
                     throw WireCallError.Network(err.message ?: "io error", err)
                 } catch (err: WireException) {
                     closeLocked()
+                    if (err.kind == WireException.Kind.UnknownVersion) {
+                        throw WireCallError.VersionMismatch(err.hostVersion ?: 0)
+                    }
                     throw WireCallError.Network(err.message ?: "wire error", err)
                 }
             }

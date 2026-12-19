@@ -26,7 +26,7 @@ fun writeFrame(out: OutputStream, tag: Int, corr: Long, payload: ByteArray) {
     out.flush()
 }
 
-class WireException(val kind: Kind, message: String) : Exception(message) {
+class WireException(val kind: Kind, message: String, val hostVersion: Int? = null) : Exception(message) {
     enum class Kind { BadMagic, UnknownVersion, TooLarge, Io, Decode }
 }
 
@@ -37,7 +37,11 @@ fun parseHeader(bytes: ByteArray): Header {
     }
     val version = bytes[4].toInt() and 0xff
     if (version != VERSION) {
-        throw WireException(WireException.Kind.UnknownVersion, "frame version $version is not $VERSION")
+        throw WireException(
+            WireException.Kind.UnknownVersion,
+            "frame version $version is not $VERSION",
+            version,
+        )
     }
     val len = (bytes[12].toLong() and 0xff) or
         ((bytes[13].toLong() and 0xff) shl 8) or
