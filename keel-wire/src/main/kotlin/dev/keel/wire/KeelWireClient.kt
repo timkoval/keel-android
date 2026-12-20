@@ -61,26 +61,32 @@ class KeelWireClient(
         val host = rest.substringBeforeLast(':')
         val port = rest.substringAfterLast(':').toIntOrNull()
             ?: throw WireCallError.Network("wire URL needs host:port")
-        val raw: Socket = if (tls) {
-            val factory = SSLSocketFactory.getDefault() as SSLSocketFactory
-            factory.createSocket() as SSLSocket
-        } else {
-            Socket()
-        }
-        try {
-            raw.soTimeout = connectTimeoutMs
-            raw.connect(InetSocketAddress(host, port), connectTimeoutMs)
-            if (raw is SSLSocket) {
-                val params = raw.sslParameters
+        var tcp: Socket? = null
+        val raw: Socket = try {
+            val plain = Socket()
+            tcp = plain
+            plain.soTimeout = connectTimeoutMs
+            plain.connect(InetSocketAddress(host, port), connectTimeoutMs)
+            if (tls) {
+                val factory = SSLSocketFactory.getDefault() as SSLSocketFactory
+                // Layer TLS over the connected TCP socket so SNI and hostname
+                // verification are in effect before the handshake starts.
+                val ssl = factory.createSocket(plain, host, port, true) as SSLSocket
+                tcp = ssl
+                val params = ssl.sslParameters
                 params.endpointIdentificationAlgorithm = "HTTPS"
                 if (!host.contains(':') && !host.matches(Regex("^[0-9.]+$"))) {
                     params.serverNames = listOf(SNIHostName(host))
                 }
-                raw.sslParameters = params
-                raw.startHandshake()
+                ssl.sslParameters = params
+                ssl.soTimeout = connectTimeoutMs
+                ssl.startHandshake()
+                ssl
+            } else {
+                plain
             }
         } catch (err: Exception) {
-            runCatching { raw.close() }
+            runCatching { tcp?.close() }
             throw err
         }
         val inp = BufferedInputStream(raw.getInputStream())

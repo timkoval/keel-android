@@ -94,3 +94,19 @@ class LiveWireTest {
         pool.shutdown()
     }
 }
+
+class LiveTailnetTest {
+    @org.junit.Test
+    fun optionalLiveTailnetPairingProbe() = runBlocking {
+        val wire = System.getenv("KEEL_LIVE_WIRE") ?: return@runBlocking
+        val token = System.getenv("KEEL_LIVE_TOKEN") ?: return@runBlocking
+        val client = KeelWireClient(
+            PairingConfig("ai", wire, "", token),
+            allowPlaintext = false,
+        )
+        val pong = client.call(Request.Ping)
+        org.junit.Assert.assertEquals(Response.Pong, pong)
+        org.junit.Assert.assertEquals(7, client.authInfo?.wireVersion)
+        client.close()
+    }
+}
