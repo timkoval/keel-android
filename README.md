@@ -5,7 +5,7 @@ with `:keel-core` and `:keel-wire` kept JVM-only so a future Wear OS module can 
 
 ## Modules
 
-- `keel-wire` — pure Kotlin Postcard 1.0 codec, Keel wire v7 framing, auth handshake,
+- `keel-wire` — pure Kotlin Postcard 1.0 codec, Keel wire v8 framing, auth handshake,
   golden binary vector tests, and a TLS postcard socket client.
 - `keel-core` — board ranking/filtering/search, permit placement, and card action eligibility rules.
 - `app` — Jetpack Compose phone UI: QR/manual pairing, board, card detail (Facts/Plan/Jobs/Talk/Rest),
@@ -22,7 +22,7 @@ printf 'sdk.dir=%s\n' '/path/to/android-sdk' > local.properties
 ```
 
 The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`
-(package `dev.keel.app`, version 0.1.0). Debug builds allow cleartext `tcp://`
+(package `dev.keel.app`, version 0.2.0). Debug builds allow cleartext `tcp://`
 for emulator testing; release builds require `tls://`.
 
 ## Host setup

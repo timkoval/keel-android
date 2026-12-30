@@ -131,6 +131,11 @@ fun encodeRequest(req: Request): ByteArray {
         is Request.RetryNeeds -> { w.u8(29); w.string(req.id) }
         is Request.Reopen -> { w.u8(30); w.string(req.id) }
         is Request.RetryJob -> { w.u8(31); w.string(req.itemId); w.string(req.jobId) }
+        is Request.StartPlan -> { w.u8(32); w.string(req.id) }
+        is Request.Waive -> { w.u8(33); w.string(req.id); w.string(req.pointId); w.optString(req.reason) }
+        is Request.SetProject -> { w.u8(34); w.string(req.id); w.optString(req.project) }
+        is Request.FirmwareManifest -> { w.u8(35); w.optString(req.target); w.optString(req.layout) }
+        is Request.FirmwareImage -> { w.u8(36); w.string(req.target); w.string(req.id); w.u64(req.offset); w.u32(req.maxLen) }
     }
     return w.toByteArray()
 }
@@ -151,6 +156,8 @@ fun decodeResponse(bytes: ByteArray): Response {
         4 -> Response.Review(readReviewSnap(r))
         5 -> Response.Done(r.string(), r.string(), r.string())
         6 -> Response.Calendar(r.list { readCalendarEntry(r) })
+        7 -> Response.FirmwareManifest(readFirmwareManifest(r))
+        8 -> Response.FirmwareChunk(readFirmwareChunk(r))
         else -> throw IllegalArgumentException("unknown response variant $variant")
     }
 }
@@ -223,4 +230,30 @@ private fun readCalendarEntry(r: PostcardReader) = CalendarEntry(
     id = r.string(), kind = r.string(), title = r.string(), body = r.string(), date = r.string(),
     startMin = r.optU16(), endMin = r.optU16(), done = r.bool(), meta = r.string(),
     links = r.list { CalendarLink(r.string(), r.string(), r.string(), r.optString()) },
+)
+
+private fun readFirmwareManifest(r: PostcardReader): FirmwareManifestSnap = FirmwareManifestSnap(
+    available = r.bool(),
+    error = r.optString(),
+    target = r.string(),
+    profile = r.string(),
+    tool = r.string(),
+    layout = r.string(),
+    availableTargets = r.list { r.string() },
+    availableLayouts = r.list { r.string() },
+    flashLimit = r.u64(),
+    protectedRanges = r.list { FirmwareProtectedRange(r.u64(), r.u64(), r.string()) },
+    params = r.list { FirmwareParam(r.string(), r.string()) },
+    images = r.list {
+        FirmwareImageInfo(r.string(), r.string(), r.u64(), r.u64(), r.string(), r.optString())
+    },
+)
+private fun readFirmwareChunk(r: PostcardReader): FirmwareChunk = FirmwareChunk(
+    id = r.string(),
+    target = r.string(),
+    offset = r.u64(),
+    totalSize = r.u64(),
+    sha256 = r.string(),
+    data = r.bytes(),
+    eof = r.bool(),
 )

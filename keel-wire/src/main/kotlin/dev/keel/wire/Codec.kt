@@ -18,6 +18,11 @@ class PostcardWriter {
     fun u16(value: Int) = varint(value.toULong())
     fun u32(value: Long) = varint(value.toULong())
     fun u32(value: Int) = varint(value.toULong())
+    fun u64(value: Long) = varint(value.toULong())
+    fun bytes(value: ByteArray) {
+        varint(value.size.toULong())
+        value.forEach { out.add(it) }
+    }
     fun i64(value: Long) {
         val zig = (value shl 1) xor (value shr 63)
         varint(zig.toULong())
@@ -73,6 +78,16 @@ class PostcardReader(private val bytes: ByteArray) {
         val v = varint()
         if (v > 0xffffffffuL) throw IllegalArgumentException("u32 overflow")
         return v.toLong()
+    }
+    fun u64(): Long = varint().toLong()
+    fun bytes(): ByteArray {
+        val len = u32()
+        if (len > FRAME_MAX) throw IllegalArgumentException("byte array too long")
+        val n = len.toInt()
+        need(n)
+        val out = bytes.copyOfRange(pos, pos + n)
+        pos += n
+        return out
     }
     fun i64(): Long {
         val zig = varint()
