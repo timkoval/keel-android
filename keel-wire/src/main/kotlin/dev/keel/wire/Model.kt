@@ -1,7 +1,7 @@
 package dev.keel.wire
 
 const val MAGIC = "KEEL"
-const val VERSION = 7
+const val VERSION = 8
 const val HEADER_LEN = 16
 const val FRAME_MAX = 256 * 1024 + 32 * 1024 * 6 + 16 * 1024
 const val AUTH_FRAME_MAX = 4 * 1024
@@ -177,6 +177,39 @@ data class CalendarDraft(
     val done: Boolean,
     val meta: String,
 )
+data class FirmwareParam(val name: String, val value: String)
+data class FirmwareProtectedRange(val start: Long, val end: Long, val label: String)
+data class FirmwareImageInfo(
+    val id: String,
+    val name: String,
+    val offset: Long,
+    val size: Long,
+    val sha256: String,
+    val modified: String?,
+)
+data class FirmwareManifestSnap(
+    val available: Boolean,
+    val error: String?,
+    val target: String,
+    val profile: String,
+    val tool: String,
+    val layout: String,
+    val availableTargets: List<String>,
+    val availableLayouts: List<String>,
+    val flashLimit: Long,
+    val protectedRanges: List<FirmwareProtectedRange>,
+    val params: List<FirmwareParam>,
+    val images: List<FirmwareImageInfo>,
+)
+data class FirmwareChunk(
+    val id: String,
+    val target: String,
+    val offset: Long,
+    val totalSize: Long,
+    val sha256: String,
+    val data: ByteArray,
+    val eof: Boolean,
+)
 
 sealed class Request {
     object Ping : Request()
@@ -217,6 +250,11 @@ sealed class Request {
     data class RetryNeeds(val id: String) : Request()
     data class Reopen(val id: String) : Request()
     data class RetryJob(val itemId: String, val jobId: String) : Request()
+    data class StartPlan(val id: String) : Request()
+    data class Waive(val id: String, val pointId: String, val reason: String?) : Request()
+    data class SetProject(val id: String, val project: String?) : Request()
+    data class FirmwareManifest(val target: String?, val layout: String?) : Request()
+    data class FirmwareImage(val target: String, val id: String, val offset: Long, val maxLen: Long) : Request()
 }
 
 sealed class Response {
@@ -227,6 +265,8 @@ sealed class Response {
     data class Review(val snap: ReviewSnap) : Response()
     data class Done(val id: String, val state: String, val detail: String) : Response()
     data class Calendar(val entries: List<CalendarEntry>) : Response()
+    data class FirmwareManifest(val snap: FirmwareManifestSnap) : Response()
+    data class FirmwareChunk(val chunk: dev.keel.wire.FirmwareChunk) : Response()
 }
 
 sealed class ProtoError {

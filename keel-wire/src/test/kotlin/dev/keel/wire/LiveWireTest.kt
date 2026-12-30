@@ -106,7 +106,7 @@ class LiveTailnetTest {
         )
         val pong = client.call(Request.Ping)
         org.junit.Assert.assertEquals(Response.Pong, pong)
-        org.junit.Assert.assertEquals(7, client.authInfo?.wireVersion)
+        org.junit.Assert.assertEquals(8, client.authInfo?.wireVersion)
         client.close()
     }
 }
